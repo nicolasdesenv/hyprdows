@@ -60,6 +60,7 @@ static HELD: Mutex<Held> = Mutex::new(Held(Vec::new()));
 static TRACK: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static MASKED: AtomicBool = AtomicBool::new(false);
+static ALT_DOWN: AtomicBool = AtomicBool::new(false);
 pub static ENGINE_ON: AtomicBool = AtomicBool::new(true);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -110,6 +111,11 @@ unsafe extern "system" fn ll_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             let is_down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
             let vk = k.vkCode;
             if vk < 256 { TRACK[vk as usize].store(if is_down { now } else { 0 }, Ordering::Relaxed); }
+            // Alt-based bindings need the same mask as Win ones (a bare Alt press+release activates the focused app's menu bar),
+            // so re-arm it on every fresh Alt press too, not only on Win
+            if matches!(vk, 0x12 | 0xA4 | 0xA5) {
+                if is_down { if !ALT_DOWN.swap(true, Ordering::Relaxed) { MASKED.store(false, Ordering::Relaxed); } } else { ALT_DOWN.store(false, Ordering::Relaxed); }
+            }
             if vk == 0x5B || vk == 0x5C {
                 if is_down { if !WIN_DOWN.swap(true, Ordering::Relaxed) { MASKED.store(false, Ordering::Relaxed); if active() { worker::send(Cmd::Warm); } } } else { WIN_DOWN.store(false, Ordering::Relaxed); }
             } else if is_down {
